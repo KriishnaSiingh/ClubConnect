@@ -7,6 +7,7 @@ export interface IStorage {
   createUser(user: InsertUser): Promise<User>;
   createRegistration(registration: InsertRegistration): Promise<Registration>;
   getRegistrations(): Promise<Registration[]>;
+  updateRegistrationPayment(registrationId: string, paymentIntentId: string, status: string): Promise<void>;
   createContactMessage(message: InsertContactMessage): Promise<ContactMessage>;
   getContactMessages(): Promise<ContactMessage[]>;
 }
@@ -44,6 +45,9 @@ export class MemStorage implements IStorage {
     const registration: Registration = { 
       ...insertRegistration, 
       id,
+      paymentIntentId: insertRegistration.paymentIntentId || null,
+      paymentStatus: insertRegistration.paymentStatus || 'pending',
+      membershipFee: insertRegistration.membershipFee || '50',
       createdAt: new Date()
     };
     this.registrations.set(id, registration);
@@ -63,6 +67,15 @@ export class MemStorage implements IStorage {
     };
     this.contactMessages.set(id, message);
     return message;
+  }
+
+  async updateRegistrationPayment(registrationId: string, paymentIntentId: string, status: string): Promise<void> {
+    const registration = this.registrations.get(registrationId);
+    if (registration) {
+      registration.paymentIntentId = paymentIntentId;
+      registration.paymentStatus = status;
+      this.registrations.set(registrationId, registration);
+    }
   }
 
   async getContactMessages(): Promise<ContactMessage[]> {

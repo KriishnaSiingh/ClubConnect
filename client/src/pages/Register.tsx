@@ -3,6 +3,8 @@ import { useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
+import { useStripe, Elements } from '@stripe/react-stripe-js';
+import { loadStripe } from '@stripe/stripe-js';
 import { Button } from "@/components/ui/button";
 import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
@@ -11,6 +13,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
+import PaymentForm from "@/components/PaymentForm";
+
+if (!import.meta.env.VITE_STRIPE_PUBLIC_KEY) {
+  throw new Error('Missing required Stripe key: VITE_STRIPE_PUBLIC_KEY');
+}
+const stripePromise = loadStripe(import.meta.env.VITE_STRIPE_PUBLIC_KEY);
 
 const registrationSchema = z.object({
   firstName: z.string().min(2, "First name must be at least 2 characters"),
@@ -25,9 +33,14 @@ const registrationSchema = z.object({
 
 type RegistrationForm = z.infer<typeof registrationSchema>;
 
-export default function Register() {
+function RegisterForm() {
   const { toast } = useToast();
   const [isSubmitted, setIsSubmitted] = useState(false);
+  const [showPayment, setShowPayment] = useState(false);
+  const [clientSecret, setClientSecret] = useState("");
+  const [paymentIntentId, setPaymentIntentId] = useState("");
+  const [registrationData, setRegistrationData] = useState<any>(null);
+  const [isProcessingPayment, setIsProcessingPayment] = useState(false);
 
   const form = useForm<RegistrationForm>({
     resolver: zodResolver(registrationSchema),
@@ -43,16 +56,41 @@ export default function Register() {
     },
   });
 
+  const createPaymentMutation = useMutation({
+    mutationFn: async () => {
+      const response = await apiRequest("POST", "/api/create-payment-intent", { amount: 50 });
+      return response.json();
+    },
+    onSuccess: (data) => {
+      setClientSecret(data.clientSecret);
+      setPaymentIntentId(data.paymentIntentId);
+      setShowPayment(true);
+    },
+    onError: (error: any) => {
+      toast({
+        title: "Payment Setup Failed",
+        description: error.message || "Failed to setup payment. Please try again.",
+        variant: "destructive",
+      });
+    },
+  });
+
   const registerMutation = useMutation({
     mutationFn: async (data: Omit<RegistrationForm, 'termsAccepted'>) => {
-      const response = await apiRequest("POST", "/api/register", data);
+      const registrationPayload = {
+        ...data,
+        paymentIntentId,
+        paymentStatus: 'completed',
+        membershipFee: '50'
+      };
+      const response = await apiRequest("POST", "/api/register", registrationPayload);
       return response.json();
     },
     onSuccess: () => {
       setIsSubmitted(true);
       toast({
         title: "Registration Successful!",
-        description: "Thank you for your interest in joining Rotaract Club NIET. We'll contact you soon.",
+        description: "Thank you for joining Rotaract Club NIET. Welcome to our community!",
       });
       form.reset();
     },
@@ -66,9 +104,69 @@ export default function Register() {
   });
 
   const onSubmit = (data: RegistrationForm) => {
-    const { termsAccepted, ...registrationData } = data;
-    registerMutation.mutate(registrationData);
+    const { termsAccepted, ...regData } = data;
+    setRegistrationData(regData);
+    createPaymentMutation.mutate();
   };
+
+  const handlePaymentSuccess = async (intentId: string) => {
+    if (registrationData) {
+      registerMutation.mutate(registrationData);
+    }
+  };
+
+  const handlePaymentError = (error: string) => {
+    toast({
+      title: "Payment Failed",
+      description: error,
+      variant: "destructive",
+    });
+    setShowPayment(false);
+    setClientSecret("");
+  };
+
+  if (showPayment && clientSecret) {
+    return (
+      <div className="pt-20">
+        <section className="py-20 bg-gradient-to-br from-rotary-blue to-rotary-red">
+          <div className="max-w-2xl mx-auto px-4 sm:px-6 lg:px-8">
+            <div className="text-center mb-12">
+              <h1 className="text-4xl md:text-5xl font-bold text-white mb-4" data-testid="text-payment-title">
+                Complete Your Registration
+              </h1>
+              <p className="text-xl text-gray-200 max-w-2xl mx-auto" data-testid="text-payment-subtitle">
+                Pay your membership fee to finalize your registration
+              </p>
+            </div>
+
+            <div className="bg-white rounded-3xl shadow-2xl p-8 md:p-12">
+              <Elements stripe={stripePromise} options={{ clientSecret }}>
+                <PaymentForm 
+                  onSuccess={handlePaymentSuccess}
+                  onError={handlePaymentError}
+                  isProcessing={isProcessingPayment}
+                  setIsProcessing={setIsProcessingPayment}
+                />
+              </Elements>
+              
+              <div className="mt-6 text-center">
+                <Button 
+                  variant="outline" 
+                  onClick={() => {
+                    setShowPayment(false);
+                    setClientSecret("");
+                  }}
+                  data-testid="button-back-to-form"
+                >
+                  Back to Registration Form
+                </Button>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+    );
+  }
 
   if (isSubmitted) {
     return (
@@ -286,10 +384,10 @@ export default function Register() {
                 <Button 
                   type="submit" 
                   className="w-full bg-gradient-to-r from-rotary-red to-rotary-red-dark hover:from-rotary-red-dark hover:to-rotary-red text-white font-bold py-4 px-8 rounded-xl transition-all duration-300 transform hover:scale-105 hover:shadow-2xl"
-                  disabled={registerMutation.isPending}
+                  disabled={createPaymentMutation.isPending}
                   data-testid="button-submit-registration"
                 >
-                  {registerMutation.isPending ? "Submitting..." : "Submit Registration"}
+                  {createPaymentMutation.isPending ? "Processing..." : "Continue to Payment"}
                 </Button>
               </form>
             </Form>
@@ -298,4 +396,8 @@ export default function Register() {
       </section>
     </div>
   );
+}
+
+export default function Register() {
+  return <RegisterForm />;
 }

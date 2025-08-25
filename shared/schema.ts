@@ -18,6 +18,9 @@ export const registrations = pgTable("registrations", {
   course: text("course").notNull(),
   year: text("year").notNull(),
   motivation: text("motivation").notNull(),
+  paymentIntentId: text("payment_intent_id"),
+  paymentStatus: text("payment_status").default("pending"),
+  membershipFee: text("membership_fee").default("50"),
   createdAt: timestamp("created_at").defaultNow().notNull(),
 });
 
